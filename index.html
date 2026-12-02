@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>即将打开 Xender</title>
+  <title>正在准备打开 Xender</title>
   <style>
     * {
       box-sizing: border-box;
@@ -12,169 +12,187 @@
       margin: 0;
       padding: 40px 20px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Helvetica Neue", sans-serif;
-      background: #f5f7fa;
-      color: #1f2937;
-      text-align: center;
+      background-color: #f7f8fa;
+      color: #1f2329;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
     }
     .card {
-      max-width: 420px;
-      margin: 0 auto;
-      padding: 32px 24px;
+      width: 100%;
+      max-width: 400px;
       background: #ffffff;
-      border-radius: 16px;
+      border-radius: 14px;
+      padding: 32px 24px;
+      text-align: center;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
     }
     .countdown {
-      font-size: 48px;
+      font-size: 44px;
       font-weight: 700;
-      color: #2563eb;
+      color: #1677ff;
+      line-height: 1.2;
       margin: 12px 0;
-      line-height: 1.1;
     }
-    .status {
+    .desc {
       font-size: 15px;
-      color: #4b5563;
-      min-height: 42px;
-      margin-bottom: 20px;
+      color: #4e5969;
+      line-height: 1.6;
+      margin: 0 0 20px;
     }
-    .btn {
-      display: inline-block;
+    .fail-box {
+      display: none;
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background-color: #fff2f0;
+      border: 1px solid #ffccc7;
+      color: #cf1322;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .retry-btn {
+      display: none;
+      margin-top: 16px;
       width: 100%;
-      padding: 13px 20px;
-      background: #2563eb;
-      color: #ffffff;
-      font-size: 16px;
-      font-weight: 600;
-      text-decoration: none;
+      height: 44px;
       border: none;
       border-radius: 10px;
+      background-color: #1677ff;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 600;
       cursor: pointer;
     }
-    .btn:active {
-      background: #1d4ed8;
-    }
-    .hint {
-      margin-top: 14px;
-      font-size: 12px;
-      color: #6b7280;
-      line-height: 1.5;
+    .retry-btn:active {
+      opacity: 0.88;
     }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>正在准备打开 Xender</h1>
+    <h1 style="font-size: 20px; margin: 0;">即将打开 Xender</h1>
     <div id="countdown" class="countdown">5</div>
-    <p id="status" class="status">5 秒后将自动尝试调起 Xender...</p>
-    <a id="open-btn" class="btn" href="javascript:void(0);">立即打开 Xender</a>
-    <p id="hint" class="hint">若未自动唤起，请点击上方按钮；若在微信或内置浏览器中打开，请尝试在外部浏览器中访问。</p>
+    <p id="desc" class="desc">倒计时结束后将尝试自动调起 Xender 应用...</p>
+
+    <div id="fail-box" class="fail-box"></div>
+    <button id="retry-btn" class="retry-btn" type="button">重新尝试调起</button>
   </div>
 
   <script>
     (function () {
       const ANDROID_PACKAGE = "cn.xender";
-      // iOS 无法直接使用包名唤起，此处以 cn.shanchuan.shanchuan 作为自定义 Scheme 示例
-      const IOS_SCHEME = "cn.shanchuan.shanchuan://ver?id=17.0.0";
+      // iOS 无法直接使用包名调起，请替换为 Xender 实际支持的 Universal Link 或自定义 Scheme（如 "xender://"）
+      const IOS_UNIVERSAL_LINK = "";
+      const IOS_CUSTOM_SCHEME = "";
 
-      const ANDROID_FALLBACK_URL =
-        "https://play.google.com/store/apps/details?id=" + encodeURIComponent(ANDROID_PACKAGE);
-      const IOS_FALLBACK_URL = "https://apps.apple.com/";
-
-      const ANDROID_INTENT_URL =
-        "intent://#Intent;package=" +
-        ANDROID_PACKAGE +
-        ";S.browser_fallback_url=" +
-        encodeURIComponent(ANDROID_FALLBACK_URL) +
-        ";end";
+      const countdownEl = document.getElementById("countdown");
+      const descEl = document.getElementById("desc");
+      const failBoxEl = document.getElementById("fail-box");
+      const retryBtnEl = document.getElementById("retry-btn");
 
       const ua = navigator.userAgent || "";
       const isAndroid = /Android/i.test(ua);
       const isIOS = /iPhone|iPad|iPod/i.test(ua);
-      const isInAppBrowser = /MicroMessenger|QQ\/|FBAN|FBAV|Instagram|Line/i.test(ua);
-
-      const countdownEl = document.getElementById("countdown");
-      const statusEl = document.getElementById("status");
-      const openBtn = document.getElementById("open-btn");
-      const hintEl = document.getElementById("hint");
 
       let remaining = 5;
-      let triggered = false;
+      let timerId = null;
+      let checkFailTimerId = null;
+      let appOpened = false;
 
-      function getTargetConfig() {
-        if (isAndroid) {
-          return {
-            launchUrl: ANDROID_INTENT_URL,
-            fallbackUrl: ANDROID_FALLBACK_URL
-          };
+      function handleVisibilityChange() {
+        if (document.hidden) {
+          appOpened = true;
+          clearTimeout(checkFailTimerId);
         }
-        if (isIOS) {
-          return {
-            launchUrl: IOS_SCHEME,
-            fallbackUrl: IOS_FALLBACK_URL
-          };
-        }
-        return {
-          launchUrl: ANDROID_INTENT_URL,
-          fallbackUrl: ANDROID_FALLBACK_URL
-        };
       }
 
-      function tryLaunchApp(isManualClick) {
-        const { launchUrl, fallbackUrl } = getTargetConfig();
+      function handlePageHide() {
+        appOpened = true;
+        clearTimeout(checkFailTimerId);
+      }
 
-        if (!isManualClick && isInAppBrowser) {
-          statusEl.textContent = "当前内置浏览器可能限制自动唤起，请点击按钮或改用外部浏览器打开。";
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+      window.addEventListener("pagehide", handlePageHide);
+
+      function showFailure(message) {
+        countdownEl.style.display = "none";
+        descEl.textContent = "未能自动打开 Xender。";
+        failBoxEl.textContent = message;
+        failBoxEl.style.display = "block";
+        retryBtnEl.style.display = "block";
+      }
+
+      function resetUIForAttempt() {
+        appOpened = false;
+        failBoxEl.style.display = "none";
+        retryBtnEl.style.display = "none";
+        countdownEl.style.display = "block";
+        descEl.textContent = "正在尝试调起 Xender 应用...";
+      }
+
+      function triggerLaunch() {
+        resetUIForAttempt();
+
+        if (isAndroid) {
+          // 注意：不设置 S.browser_fallback_url，避免失败时跳转商店
+          const intentUrl = "intent://#Intent;package=" + encodeURIComponent(ANDROID_PACKAGE) + ";end";
+
+          clearTimeout(checkFailTimerId);
+          checkFailTimerId = setTimeout(() => {
+            if (!appOpened && !document.hidden) {
+              showFailure("调起 Xender 失败：未检测到已安装的应用或浏览器拦截了调起请求。");
+            }
+          }, 1800);
+
+          window.location.href = intentUrl;
           return;
         }
 
-        triggered = true;
-        statusEl.textContent = "正在尝试调起 Xender...";
-
-        let leftPage = false;
-        const start = Date.now();
-
-        const onVisibilityChange = () => {
-          if (document.hidden) {
-            leftPage = true;
+        if (isIOS) {
+          const targetUrl = IOS_UNIVERSAL_LINK || IOS_CUSTOM_SCHEME;
+          if (!targetUrl) {
+            showFailure("调起 Xender 失败：iOS 不支持通过包名（cn.shanchuan.shanchuan）直接调起，且未配置可用的 Universal Link 或 Scheme。");
+            return;
           }
-        };
-        document.addEventListener("visibilitychange", onVisibilityChange);
 
-        window.location.href = launchUrl;
+          clearTimeout(checkFailTimerId);
+          checkFailTimerId = setTimeout(() => {
+            if (!appOpened && !document.hidden) {
+              showFailure("调起 Xender 失败：未检测到已安装的应用或当前浏览器不支持自动调起。");
+            }
+          }, 1800);
 
-        // 兜底逻辑：若 1800ms 后仍停留在当前页面，则跳转至兜底地址
-        setTimeout(() => {
-          document.removeEventListener("visibilitychange", onVisibilityChange);
-          if (!leftPage && Date.now() - start >= 1700) {
-            statusEl.textContent = "未检测到已安装或调起受阻，正在前往下载/商店页面...";
-            window.location.href = fallbackUrl;
-          }
-        }, 1800);
+          window.location.href = targetUrl;
+          return;
+        }
+
+        showFailure("调起 Xender 失败：当前设备环境不支持自动调起移动端 App。");
       }
 
-      openBtn.addEventListener("click", function (e) {
-        e.preventDefault();
-        tryLaunchApp(true);
+      function startCountdown() {
+        remaining = 5;
+        countdownEl.textContent = String(remaining);
+        clearInterval(timerId);
+
+        timerId = setInterval(() => {
+          remaining -= 1;
+          if (remaining > 0) {
+            countdownEl.textContent = String(remaining);
+          } else {
+            clearInterval(timerId);
+            countdownEl.textContent = "0";
+            triggerLaunch();
+          }
+        }, 1000);
+      }
+
+      retryBtnEl.addEventListener("click", () => {
+        triggerLaunch();
       });
 
-      if (isIOS) {
-        hintEl.textContent =
-          "iOS 设备需应用已注册对应 URL Scheme 才可从网页唤起；若未安装或未配置，将跳转至兜底页面。";
-      }
-
-      const timer = setInterval(() => {
-        remaining -= 1;
-        if (remaining > 0) {
-          countdownEl.textContent = String(remaining);
-          statusEl.textContent = remaining + " 秒后将自动尝试调起 Xender...";
-        } else {
-          clearInterval(timer);
-          countdownEl.textContent = "0";
-          if (!triggered) {
-            tryLaunchApp(false);
-          }
-        }
-      }, 1000);
+      startCountdown();
     })();
   </script>
 </body>
